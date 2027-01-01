@@ -1,0 +1,33 @@
+# api_check.frd — declarative API/QA contract tests.
+
+target "https://api.github.com"
+set whoami = "frodon"
+
+retries 2
+timeout 10s
+rate 5                        # stay polite: max 5 requests/second
+
+scan "endpoints respond correctly" {
+    get "/zen"
+    assert status == 200
+    assert body not empty
+
+    get "/repos/uzmmai/frodon"
+    assert status in [200, 404]
+
+    get "/nonexistent-endpoint-42"
+    expect status 404          # we *expect* this one to be missing
+}
+
+scan "auth is enforced" {
+    get "/user"
+    assert status in [401, 403]
+}
+
+scan "pagination contract" {
+    get "/repos?per_page=5"
+    assert status == 200
+    assert json "0.id" exists
+    extract first_repo from json "0.name"
+    log "first repo: {{first_repo}}"
+}

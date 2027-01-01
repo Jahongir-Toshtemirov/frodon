@@ -1,0 +1,19 @@
+# quickstart.frd — your first Frodon scan. Run: frodon run quickstart.frd
+
+target "https://api.github.com"
+
+verbose                       # print every request and assertion
+
+scan "public API is healthy" {
+    get "/zen"
+    assert status == 200
+    assert time_ms < 3000
+}
+
+scan "rate limit headers are present" {
+    get "/zen"
+    assert header "X-RateLimit-Limit" exists
+    assert header "X-RateLimit-Remaining" exists
+}
+
+log "quickstart done — {{status}} requests passed"

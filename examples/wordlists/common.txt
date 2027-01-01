@@ -1,0 +1,7 @@
+# common wordlist for demos (tiny on purpose — real ones have millions of lines)
+password
+123456
+admin
+letmein
+welcome
+qwerty

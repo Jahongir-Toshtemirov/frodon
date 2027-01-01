@@ -1,0 +1,31 @@
+# login_fuzz.frd — fuzz a login endpoint against weak credentials.
+# Only run against systems you own or are authorized to test.
+
+target "https://your-app.example.com"
+concurrency 4
+rate 10
+timeout 5s
+
+list users = ["admin", "administrator", "root", "test"]
+wordlist passwords from file "wordlists/common.txt"
+
+scan "login is not broken" {
+    get "/login"
+    assert status in [200, 401]
+}
+
+scan "weak credential check" {
+    fuzz {
+        post "/login" json { user: "{{u}}", pass: "{{p}}" }
+        assert status != 500          # the backend must never fall over
+    } with u in users with p in passwords
+}
+
+scan "rotate through tokens" {
+    list tokens = ["tok-a", "tok-b"]
+    rotate t in tokens {
+        header "X-API-Key" = "{{t}}"
+        get "/me"
+        assert status in [200, 401]   # both outcomes are fine; 5xx is not
+    }
+}

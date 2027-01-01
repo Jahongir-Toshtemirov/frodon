@@ -1,0 +1,31 @@
+# security_audit.frd — misconfiguration & hardening audit.
+# Point --base at any host you are AUTHORIZED to test:
+#   frodon run examples/security_audit.frd --base https://your-own-site.com
+
+set base = env("FRODON_TARGET")     # or pass --base https://host
+insecure                            # allow self-signed certs during audit
+retries 1
+rate 10
+
+report "security-report.md"         # markdown findings written at the end
+
+scan "TLS health" {
+    misconfig tls "https://example.com"
+}
+
+scan "security headers" {
+    misconfig headers "/"
+}
+
+scan "CORS policy" {
+    probe cors "/"
+}
+
+scan "exposed files & panels" {
+    probe paths "/"
+}
+
+scan "injection quick-check" {
+    detect sqli "/search" param "q"
+    detect xss "/search" param "q"
+}

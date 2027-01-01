@@ -1,0 +1,12 @@
+# Binary
+frodon
+frodon.exe
+
+# Generated reports
+*-report.md
+*-report.json
+*-report.sarif
+test-out.*
+
+# Local toolchain
+go-toolchain/

@@ -1,0 +1,276 @@
+# Frodon
+
+**Frodon** (`.frd`) is an open-source, ultra-fast, single-binary DSL and CLI
+runner for **declarative HTTP/API testing, misconfiguration auditing and
+security/QA validation**. Built by **UzMMAI**.
+
+It is the *"Intent-First"* security & pentest scripting language: instead of
+stitching together `curl`, `bash`, Python `requests` and regex, you declare
+**what to check** — and Frodon compiles it to an ultra-fast Go HTTP runner
+under the hood.
+
+```frd
+target "https://api.github.com"
+
+scan "api is healthy" {
+    get "/zen"
+    assert status == 200
+    assert time_ms < 3000
+    extract version from header "X-GitHub-Media-Type"
+}
+```
+
+```console
+$ frodon run quickstart.frd
+────────────── frodon ──────────────
+  PASS 12   INFO 0   WARN 0   FAIL 0
+────────────────────────────────────
+```
+
+## Why Frodon
+
+- **Single binary.** No runtime, no pip install, no dependencies.
+- **Exactly 100 keywords.** The whole language fits on one page — AI models
+  generate safe, readable security checks in one shot with zero ambiguity.
+- **Declarative & intent-first.** `scan`, `assert status`, `extract`,
+  `wordlist`, `rate`, `fuzz` — the script says *what*, the engine decides *how*.
+- **Fast.** Compiled Go HTTP engine with rate limiting, retries, concurrency.
+- **Readable under version control.** Frodon is to Nuclei YAML what a real
+  language is to config files — it has loops, logic and variables.
+
+## Install
+
+```
+go build -o frodon.exe .        # from this directory
+```
+
+Requires Go 1.22+ to build; the output is a standalone static binary.
+
+## Quickstart
+
+```
+frodon run examples/quickstart.frd
+frodon examples/quickstart.frd --verbose
+frodon run examples/security_audit.frd --base https://your-own-site.com
+frodon keywords        # print all 100 keywords with one-line docs
+```
+
+## The language, in 100 keywords
+
+Run `frodon keywords` for this table live.
+
+| Category | Keywords |
+|---|---|
+| **verb (8)** | get post put patch delete head options request |
+| **request (11)** | url path header body json form query param cookie auth timeout |
+| **transport (8)** | bearer basic token apikey insecure proxy follow redirects |
+| **pacing (5)** | retries rate delay concurrency sleep |
+| **script (7)** | scan target base set let env include |
+| **assertion (8)** | assert expect must should verify status equals not |
+| **operator (11)** | contains matches exists missing empty truthy greater less between in length |
+| **extract (3)** | extract from save |
+| **data (10)** | wordlist iterate for range list shuffle sample unique generate each |
+| **control (8)** | if then else and or while break abort |
+| **report (8)** | log print warn error report verbose debug silent |
+| **security (10)** | fuzz with probe detect misconfig cors brute rotate spoof payload |
+| **literal (3)** | true false code |
+
+### Requests
+
+```frd
+set base = "https://api.example.com"     # or: target "https://..."
+
+get "/health"
+post "/login" json { user: "admin", pass: "{{pass}}" }
+put "/thing/1" form { name: "x" }
+patch "/thing/1" body "{\"flag\":true}"
+delete "/thing/1"
+head "/health"
+options "/health"
+request "TRACE" "/debug"
+
+header "X-Custom" = "1"                  # default header for all requests
+query "page" = "2"                       # default query param
+cookie "sid" = "abc"                     # default cookie
+auth bearer "{{token}}"                  # Authorization: Bearer ...
+basic "user" "pass"                      # Basic auth
+apikey "KEY"                             # X-API-Key header
+
+timeout 5s
+retries 3
+rate 10                                  # max 10 req/s
+delay 250ms
+insecure                                 # skip TLS verify
+proxy "http://127.0.0.1:8080"
+follow redirects 2
+```
+
+### Assertions & extraction
+
+```frd
+get "/health"
+
+assert status == 200                     # ==, !=, >, <, >=, <=
+expect status 200                        # sugar for the line above
+verify code in [200, 204]                # aliases welcome
+must status between 200 and 299
+should status != 500
+
+assert body contains "ok"
+assert body not contains "error"
+assert header "Content-Type" contains "json"
+assert header "X-Frame-Options" missing  # great for audits
+assert json "user.name" == "frodon"
+assert json "items" length > 0
+assert time_ms < 500                     # response latency in ms
+
+extract token from json "access_token"
+extract host from header "X-Host"
+extract id from regex "id=(\\d+)"
+extract raw from body
+save token from json "access_token"      # save == extract
+log "logged in as {{user.name}} with {{token}}"
+```
+
+### Iteration, fuzzing, control flow
+
+```frd
+list users = ["admin", "root", "test"]
+wordlist passwords from file "wordlists/common.txt"
+generate ids = generate(10, "user{{i}}")
+
+iterate u in users {                     # for / each / rotate also work
+    get "/u/{{u}}"
+    assert status != 500
+}
+for i in 1..10 { }
+for i in range(1, 10) { }
+
+fuzz {                                   # brute is an alias — combinatorial
+    post "/login" json { u: "{{u}}", p: "{{p}}" }
+    assert status != 500
+} with u in users with p in passwords
+
+if status == 200 then { } else { }
+while cond { break }
+abort                                    # stop this scan now
+```
+
+### Security & pentest blocks
+
+```frd
+probe paths "/"                          # 45 common exposed paths
+probe cors "/api"                        # wildcard / reflected-origin checks
+detect sqli "/search" param "q"          # error-based SQLi (differential)
+detect sqli time "/search" param "q"     # BLIND time-based SQLi (SLEEP/pg_sleep/WAITFOR)
+detect sqli bool "/search" param "q"     # BLIND boolean-based SQLi (true/false response diff)
+detect xss "/search" param "q"           # payload reflection
+detect ssrf "/fetch" param "url"         # SSRF: cloud metadata, file://, loopback
+misconfig headers "/"                    # HSTS, CSP, XCTO, XFO, RP, PP + cookie flags
+misconfig tls "https://host"             # expiry, self-signed chain
+spoof "Origin" = "https://evil.com"      # header alias, pentest idiom
+payload "raw-body"                       # body alias, pentest idiom
+```
+
+### The differential detection engine (v0.2)
+
+Every `detect` runs a **3-phase protocol** instead of naive signature matching:
+
+```
+1. BASELINE  → benign request, fingerprinted (status, length, hash, timing)
+2. PROBE     → each payload, fingerprinted the same way
+3. DIFF      → only meaningful deviations become findings
+```
+
+Findings carry a **severity** (`critical|high|medium|low|info`) and a
+**confidence** (`confirmed` — verified by an unambiguous deviation, or
+`candidate` — needs a manual exploitability check). This is how v0.2 catches
+**blind** SQL injection (time-based and boolean-based, which produce no error
+strings at all) while keeping false positives out of the confirmed bucket.
+
+### Reports: markdown, JSON and SARIF
+
+```
+report "out.md"       # human-readable markdown with severity/confidence columns
+report "out.json"     # machine-readable: counts + findings array
+report "out.sarif"    # SARIF 2.1.0 — plug straight into GitHub Code Scanning
+```
+
+…or `frodon run x.frd --report out.sarif`.
+
+## CLI
+
+```
+frodon run script.frd [--verbose] [--debug] [--silent] [--insecure]
+                      [--base URL] [--timeout 30s] [--report out.md]
+                      [--var key=value]...
+frodon keywords          # the whole language, documented
+frodon version
+```
+
+Exit code is `0` when no FAIL-level findings were recorded, `1` otherwise —
+so Frodon plugs straight into CI.
+
+## How it works (pipeline)
+
+```
+   script.frd
+      │
+      ▼
+ ┌─────────┐   ┌──────────┐   ┌────────────┐
+ │  lexer  │──▶│  parser  │──▶│    AST     │
+ └─────────┘   └──────────┘   └─────┬──────┘
+                                    ▼
+                          ┌──────────────────┐
+                          │  interpreter     │  scope chain, {{interp}},
+                          │  (Go runtime)    │  rate limiter, retries
+                          └─────┬────────────┘
+                                ▼
+                       net/http engine ──▶ findings → CLI summary
+                                          └──▶ markdown report
+```
+
+1. **Lexer** — tokenizes `.frd` source; words matched against the 100-keyword
+   registry become keyword tokens; everything else is identifiers, strings
+   (with `{{interp}}` kept raw), numbers (`250ms` duration units included),
+   symbols and comments (`#`, `//`).
+2. **Parser** — recursive descent over tokens. Statements start with a
+   keyword; blocks are `{ ... }`; expressions support `==, !=, >, <, >=, <=,
+   contains, matches, in, between, and, or, not` plus postfix
+   `exists / missing / empty / truthy / falsy / length`.
+3. **Interpreter** — walks the AST with a chain of scopes (global → scan →
+   iteration). Each request records `status`, `body`, `headers`, `time_ms`,
+   `url`, `method` and the decoded JSON into the current scope; assertions
+   and extractions read them. Fuzz blocks expand the cartesian product of
+   their bindings and run on a worker pool (`concurrency`).
+4. **Engine** — one `net/http.Client` per settings-tuple; rate limiter
+   (`rate`), pacing (`delay`), backoff retries (`retries`), proxy support,
+   redirect caps, TLS control.
+5. **Findings** — `pass / info / warn / fail` levels, printed as a summary,
+   optionally written as a markdown report.
+
+## Project layout
+
+```
+main.go                     CLI: run / keywords / version
+internal/keywords/          the 100-keyword registry (+ test locking it)
+internal/lexer/             tokenizer
+internal/parser/            recursive-descent parser (dispatch, stmts, expr)
+internal/ast/               syntax tree
+internal/interp/            runtime: runner, eval, http engine, checks, audit
+examples/                   quickstart, api_check, security_audit, login_fuzz
+```
+
+## Testing
+
+```
+go test ./...
+```
+
+Includes a contract test that the language has **exactly 100 unique
+keywords** — bump that test when the language grows.
+
+## License
+
+MIT © UzMMAI
+
