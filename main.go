@@ -14,7 +14,7 @@ import (
 	"github.com/Jahongir-Toshtemirov/frodon/internal/parser"
 )
 
-const version = "0.3.0"
+const version = "0.3.1"
 
 const usageText = `Frodon v%[1]s — intent-first security & API testing language (.frd)
 

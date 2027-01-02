@@ -230,6 +230,13 @@ Findings carry a **severity** (`critical|high|medium|low|info`) and a
   planted LOW-level vulnerability in scope should produce a CONFIRMED
   finding. Run it and publish the receipts.
 
+**v0.3.1 — similarity tolerance fix:** the flat 16-byte length floor was too
+forgiving for short responses (a 16-byte-drift leak was waved through as
+"similar"). Tolerance is now 2 bytes for responses under ~100 bytes, 4+3%
+above, plus a **raw-byte-diff fallback**: same-length responses whose
+*content* differs wholesale are no longer judged similar, while genuinely
+dynamic pages (timestamps, tokens — a few drifting bytes) still are.
+
 ### Reports: markdown, JSON and SARIF
 
 ```

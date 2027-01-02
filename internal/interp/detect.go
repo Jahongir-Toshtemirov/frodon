@@ -94,6 +94,47 @@ func (r *Runner) stableBaseline(ctx *Ctx, path string, ip injectPoint, benign st
 	return b1, similar(b1, b2), nil
 }
 
+// toleranceFor returns the length tolerance for two response sizes. Small
+// responses (under 100 bytes) are compared almost exactly — a flat 16-byte
+// floor is too forgiving there and lets short leaked responses wave through
+// as "similar" to a short baseline.
+func toleranceFor(a, b int) int {
+	avg := (a + b) / 2
+	if avg < 100 {
+		return 2
+	}
+	return 4 + avg*3/200 // 4 bytes or 3%, whichever is larger
+}
+
+// byteDiffRatio is the raw-byte-diff fallback for the length-based check:
+// the fraction of differing bytes between two bodies (positional comparison
+// plus the extra tail). Dynamic pages (timestamps, tokens, counters) differ
+// in a tiny fraction of bytes; genuinely different responses differ wholesale.
+func byteDiffRatio(a, b respFingerprint) float64 {
+	total := a.length
+	if b.length > total {
+		total = b.length
+	}
+	if total == 0 {
+		return 0
+	}
+	n := a.length
+	if b.length < n {
+		n = b.length
+	}
+	diff := 0
+	for i := 0; i < n; i++ {
+		if a.body[i] != b.body[i] {
+			diff++
+		}
+	}
+	extra := a.length - b.length
+	if extra < 0 {
+		extra = -extra
+	}
+	return float64(diff+extra) / float64(total)
+}
+
 // similar reports whether two fingerprints are indistinguishable.
 func similar(a, b respFingerprint) bool {
 	if !a.ok || !b.ok {
@@ -102,12 +143,19 @@ func similar(a, b respFingerprint) bool {
 	if a.status != b.status {
 		return false
 	}
-	tol := 16 + (a.length+b.length)*3/200 // 16 bytes or 3%, whichever is larger
 	d := a.length - b.length
 	if d < 0 {
 		d = -d
 	}
-	return d <= tol
+	if d > toleranceFor(a.length, b.length) {
+		return false
+	}
+	// raw-byte-diff fallback: a small length drift can still hide a
+	// completely different body
+	if byteDiffRatio(a, b) > 0.25 {
+		return false
+	}
+	return true
 }
 
 // withParam appends param=payload to a path (handles existing query strings).
