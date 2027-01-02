@@ -1,0 +1,52 @@
+# dvwa.frd — benchmark script for DVWA (Damn Vulnerable Web Application).
+#
+# Run against your OWN local DVWA instance with the security level on LOW
+# and an authenticated session:
+#
+#   frodon run examples/dvwa.frd --base http://localhost:8080 \
+#       --var sid=PHPSESSID_VALUE --report dvwa-findings.sarif
+#
+# This script is the accuracy benchmark: every planted DVWA vulnerability
+# in scope below should produce a CONFIRMED finding.
+
+target "http://localhost:8080"
+set base = "http://localhost:8080"
+cookie "PHPSESSID" = "{{sid}}"
+retries 1
+rate 20
+verbose
+
+scan "brute force endpoint reachable" {
+    get "/vulnerabilities/bruteforce/"
+    assert status == 200
+}
+
+scan "SQL injection (error-based)" {
+    detect sqli "/vulnerabilities/sqli/" param "id"
+}
+
+scan "SQL injection (blind)" {
+    detect sqli bool "/vulnerabilities/sqli_blind/" param "id"
+    detect sqli time "/vulnerabilities/sqli_blind/" param "id"
+}
+
+scan "reflected XSS" {
+    detect xss "/vulnerabilities/xss_r/" param "name"
+}
+
+scan "command injection" {
+    # command injection shows as a timing delta or error diff on ping
+    detect sqli "/vulnerabilities/exec/" param "ip"
+}
+
+scan "file inclusion (LFI)" {
+    detect traversal "/vulnerabilities/fi/" param "page"
+}
+
+scan "security headers" {
+    misconfig headers "/"
+}
+
+scan "open redirect" {
+    detect redirect "/vulnerabilities/redirect/" param "url"
+}

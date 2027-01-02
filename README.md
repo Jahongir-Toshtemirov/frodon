@@ -172,21 +172,63 @@ spoof "Origin" = "https://evil.com"      # header alias, pentest idiom
 payload "raw-body"                       # body alias, pentest idiom
 ```
 
-### The differential detection engine (v0.2)
+### The differential detection engine (v0.2 → v0.3)
 
 Every `detect` runs a **3-phase protocol** instead of naive signature matching:
 
 ```
-1. BASELINE  → benign request, fingerprinted (status, length, hash, timing)
+1. BASELINE  → benign request, fingerprinted TWICE (status, length, hash, timing);
+               if the two baselines disagree, the page is dynamic and
+               candidate-level findings are suppressed on it
 2. PROBE     → each payload, fingerprinted the same way
 3. DIFF      → only meaningful deviations become findings
 ```
 
 Findings carry a **severity** (`critical|high|medium|low|info`) and a
 **confidence** (`confirmed` — verified by an unambiguous deviation, or
-`candidate` — needs a manual exploitability check). This is how v0.2 catches
-**blind** SQL injection (time-based and boolean-based, which produce no error
-strings at all) while keeping false positives out of the confirmed bucket.
+`candidate` — needs a manual exploitability check).
+
+**v0.3 detection additions:**
+
+- **Injection points beyond query params** — every detection accepts
+  `param | json | form | header | cookie`:
+
+  ```frd
+  detect sqli "/api/search" json "q"       # inject into a JSON body field
+  detect sqli "/login" form "user"         # inject into a form field
+  detect sqli "/api" header "X-Q"          # inject into a header
+  detect sqli "/api" cookie "sid"          # inject into a cookie
+  ```
+
+- **Fixed boolean-based blind SQLi** — v0.3 compares truthy vs falsy
+  responses and uses a second truthy CONTROL condition to filter dynamic
+  pages (v0.2 required the truthy response to match a no-rows baseline,
+  which silently suppressed findings on vulnerable endpoints).
+
+- **`detect traversal`** — path traversal/LFI with encoded variants and
+  differential confirmation.
+
+- **`detect redirect`** — open redirect: verifies the server actually
+  redirects to a canary host (Location header or followed redirect).
+
+- **`detect access`** — broken access control: fetches the path with ALL
+  authentication stripped and flags 2xx responses reachable by anyone.
+
+- **Format-agnostic SSRF signatures** — cloud metadata / file-read leaks
+  matched in JSON, XML, headers or plain text, with the injected payload
+  text stripped before matching so pure echo endpoints can't false-positive.
+
+- **Broader DB error signatures** — PostgreSQL (`psql:`, `pg_query`,
+  `org.postgresql.util`, syntax errors), MSSQL (`Incorrect syntax near`,
+  `Conversion failed`), SQLite (`unrecognized token`, `no such table`).
+
+- **Scope allowlist** — `--allow host` (repeatable, `*.sub` wildcards):
+  any request outside the allowlist fails the run with `out of scope`,
+  so a scan can never wander off-target.
+
+- **`examples/dvwa.frd`** — an accuracy benchmark script for DVWA: every
+  planted LOW-level vulnerability in scope should produce a CONFIRMED
+  finding. Run it and publish the receipts.
 
 ### Reports: markdown, JSON and SARIF
 

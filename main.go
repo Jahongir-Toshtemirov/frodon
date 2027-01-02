@@ -14,7 +14,7 @@ import (
 	"github.com/Jahongir-Toshtemirov/frodon/internal/parser"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 const usageText = `Frodon v%[1]s — intent-first security & API testing language (.frd)
 
@@ -33,6 +33,8 @@ run flags:
   --base <url>       override/set the target base URL
   --timeout <dur>    per-request timeout (default 30s)
   --report <file>    write a report (supports .md, .json and .sarif)
+  --allow <host>     scope allowlist: only request these hosts
+                     (repeatable, * wildcards on subdomains accepted)
   --var <k>=<v>      preset a variable (repeatable)
 
 learn the language:  https://github.com/uzmmai/frodon
@@ -104,7 +106,7 @@ func runCmd(args []string) int {
 		case "--insecure":
 			opts.Insecure = true
 			continue
-		case "--base", "--timeout", "--report", "--var":
+		case "--base", "--timeout", "--report", "--var", "--allow":
 			if i+1 >= len(args) {
 				fmt.Fprintf(os.Stderr, "frodon: %s needs a value\n", a)
 				return 2
@@ -123,6 +125,12 @@ func runCmd(args []string) int {
 					return 2
 				}
 				opts.Timeout = d
+			case "--allow":
+				for _, h := range strings.Split(val, ",") {
+					if h = strings.TrimSpace(h); h != "" {
+						opts.Allow = append(opts.Allow, h)
+					}
+				}
 			case "--var":
 				k, v, ok := strings.Cut(val, "=")
 				if !ok {

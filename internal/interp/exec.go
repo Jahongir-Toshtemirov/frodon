@@ -197,16 +197,42 @@ func (r *Runner) execWhile(ctx *Ctx, s *ast.WhileStmt, scan string) error {
 	return fmt.Errorf("while loop exceeded 100000 iterations")
 }
 
-// buildTarget resolves a request path (with interpolation) against the base.
+// buildTarget resolves a request path (with interpolation) against the base,
+// then enforces the scope allowlist when one is configured.
 func (r *Runner) buildTarget(path string) (string, error) {
+	var full string
 	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
-		return path, nil
+		full = path
+	} else {
+		base := strings.TrimSuffix(r.base, "/")
+		if base == "" {
+			return "", fmt.Errorf("no base set — add `set base = \"https://host\"` before relative path %q", path)
+		}
+		full = base + path
 	}
-	base := strings.TrimSuffix(r.base, "/")
-	if base == "" {
-		return "", fmt.Errorf("no base set — add `set base = \"https://host\"` before relative path %q", path)
+	if len(r.Opts.Allow) > 0 {
+		u, perr := url.Parse(full)
+		if perr == nil && u.Host != "" && !hostAllowed(u.Host, r.Opts.Allow) {
+			return "", fmt.Errorf("out of scope: host %q is not on the --allow list (add --allow %s to test it)", u.Host, u.Host)
+		}
 	}
-	return base + path, nil
+	return full, nil
+}
+
+// hostAllowed matches a request host against the allowlist. Entries may be
+// bare hosts ("api.example.com") or host:port ("127.0.0.1:8099").
+func hostAllowed(host string, allow []string) bool {
+	h := strings.ToLower(host)
+	for _, a := range allow {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a == "" {
+			continue
+		}
+		if a == h || strings.TrimPrefix(a, "*.") == strings.TrimPrefix(h, "*.") || strings.HasSuffix(h, "."+strings.TrimPrefix(a, "*.")) {
+			return true
+		}
+	}
+	return false
 }
 
 // applyDefaults fills defQuery into a parsed URL.

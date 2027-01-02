@@ -175,29 +175,44 @@ func (p *Parser) parseProbe() ast.Stmt {
 func (p *Parser) parseDetect() ast.Stmt {
 	t := p.cur()
 	kind := p.next()
+	// parseInjectionPoint reads the optional injection point (param|json|
+	// form|header|cookie) followed by the field name. Defaults to param.
+	ipTarget := "param"
+	field := ""
+	readIP := func() {
+		tk := p.cur()
+		if tk.Kind == lexer.KW && (tk.Text == "param" || tk.Text == "json" || tk.Text == "form" || tk.Text == "header" || tk.Text == "cookie") {
+			ipTarget = tk.Text
+			p.next()
+		} else if tk.Kind == lexer.IDENT && tk.Text == "param" {
+			ipTarget = "param"
+			p.next()
+		}
+		field = p.expectStr("field name for detection").Text
+	}
 	switch kind.Text {
 	case "sqli":
-		// optional blind-mode modifier: `detect sqli time "..." param "..."` /
-		// `detect sqli bool "..." param "..."`
+		// optional blind-mode modifier: `detect sqli time "..." param "..."`
 		mod := ""
 		if p.cur().Kind == lexer.IDENT && (p.cur().Text == "time" || p.cur().Text == "bool") {
 			mod = p.next().Text
 		}
 		path := p.expectStr("detect path")
-		p.expectKw("param")
-		param := p.expectStr("detect param name")
+		readIP()
 		k := "sqli"
 		if mod != "" {
 			k = "sqli-" + mod
 		}
-		return &ast.DetectStmt{Pos: p.posOf(t), Kind: k, Path: path.Text, Param: param.Text}
-	case "xss", "ssrf":
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: k, Path: path.Text, Param: field, Target: ipTarget}
+	case "xss", "ssrf", "traversal", "redirect":
 		path := p.expectStr("detect path")
-		p.expectKw("param")
-		param := p.expectStr("detect param name")
-		return &ast.DetectStmt{Pos: p.posOf(t), Kind: kind.Text, Path: path.Text, Param: param.Text}
+		readIP()
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: kind.Text, Path: path.Text, Param: field, Target: ipTarget}
+	case "access":
+		path := p.expectStr("path to check for unauthenticated access")
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: "access", Path: path.Text, Target: "param"}
 	}
-	p.fail(kind, "detect kind must be `sqli`, `sqli time`, `sqli bool`, `xss` or `ssrf`")
+	p.fail(kind, "detect kind must be sqli, sqli time, sqli bool, xss, ssrf, traversal, redirect or access")
 	return nil
 }
 

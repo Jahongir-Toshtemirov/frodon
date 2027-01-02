@@ -46,6 +46,12 @@ func (r *Runner) execRequestStmt(ctx *Ctx, s *ast.RequestStmt, scan string) erro
 
 // doRequest runs one paced, retried HTTP request and stores response vars.
 func (r *Runner) doRequest(ctx *Ctx, method, path, kind string, bodyExpr ast.Expr, extra map[string]string) (*Result, error) {
+	return r.doRequestFull(ctx, method, path, kind, bodyExpr, extra, nil, false)
+}
+
+// doRequestFull is doRequest with cookie injection and an auth-stripping
+// switch (used by `detect access` to test unauthenticated reachability).
+func (r *Runner) doRequestFull(ctx *Ctx, method, path, kind string, bodyExpr ast.Expr, extraHeaders map[string]string, extraCookies map[string]string, stripAuth bool) (*Result, error) {
 	// pacing
 	if r.rate > 0 {
 		interval := time.Duration(float64(time.Second) / r.rate)
@@ -126,18 +132,29 @@ func (r *Runner) doRequest(ctx *Ctx, method, path, kind string, bodyExpr ast.Exp
 			}
 			req.Header.Set(k, v)
 		}
-		for k, v := range extra {
+		for k, v := range extraHeaders {
 			req.Header.Set(k, v)
 		}
 		switch r.authKind {
 		case "bearer":
-			req.Header.Set("Authorization", "Bearer "+r.authVal)
+			if !stripAuth {
+				req.Header.Set("Authorization", "Bearer "+r.authVal)
+			}
 		case "basic":
-			req.SetBasicAuth(r.authUser, r.authPass)
+			if !stripAuth {
+				req.SetBasicAuth(r.authUser, r.authPass)
+			}
 		case "apikey":
-			req.Header.Set("X-API-Key", r.authVal)
+			if !stripAuth {
+				req.Header.Set("X-API-Key", r.authVal)
+			}
 		}
 		for k, v := range r.defCookies {
+			if !stripAuth {
+				req.AddCookie(&http.Cookie{Name: k, Value: v})
+			}
+		}
+		for k, v := range extraCookies {
 			req.AddCookie(&http.Cookie{Name: k, Value: v})
 		}
 		start := time.Now()

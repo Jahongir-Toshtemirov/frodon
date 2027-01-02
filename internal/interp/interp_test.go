@@ -3,7 +3,9 @@ package interp
 // interp_test.go — end-to-end runtime tests against net/http/httptest.
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,6 +83,57 @@ func newServer() *httptest.Server {
 		default:
 			fmt.Fprint(w, "fetched: "+u)
 		}
+	})
+	mux.HandleFunc("/vulnbool", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		if strings.Contains(q, `'1'='2`) || strings.Contains(q, `1=2`) {
+			fmt.Fprint(w, "0 results")
+			return
+		}
+		// textbook-vulnerable endpoint: a TRUE condition returns rows
+		fmt.Fprint(w, "25 products found "+strings.Repeat("product;", 40))
+	})
+	mux.HandleFunc("/ssrf-json", func(w http.ResponseWriter, r *http.Request) {
+		u := r.URL.Query().Get("url")
+		if strings.Contains(u, "169.254.169.254") {
+			fmt.Fprint(w, `{"metadata":{"ami-id":"ami-123456","AccessKeyId":"AKIAEXAMPLE","SecretAccessKey":"secret"}}`)
+			return
+		}
+		fmt.Fprint(w, `{"fetched":"`+u+`"}`)
+	})
+	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
+		f := r.URL.Query().Get("f")
+		if strings.Contains(f, "../") || strings.Contains(f, "/etc/passwd") || strings.Contains(f, "%2e%2e") {
+			fmt.Fprint(w, "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin")
+			return
+		}
+		w.WriteHeader(404)
+		fmt.Fprint(w, "not found")
+	})
+	mux.HandleFunc("/go", func(w http.ResponseWriter, r *http.Request) {
+		u := r.URL.Query().Get("url")
+		if strings.Contains(u, "frodon.probe.invalid") {
+			w.Header().Set("Location", u)
+			w.WriteHeader(302)
+			return
+		}
+		fmt.Fprint(w, "staying here")
+	})
+	mux.HandleFunc("/admin-portal", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "admin dashboard — no auth required!")
+	})
+	mux.HandleFunc("/api/echo", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Q string `json:"q"`
+		}
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &body)
+		if strings.Contains(body.Q, "'") {
+			w.WriteHeader(500)
+			fmt.Fprint(w, `Warning: mysql: you have an error in your SQL syntax`)
+			return
+		}
+		fmt.Fprintf(w, `{"echoed":%q}`, body.Q)
 	})
 	mux.HandleFunc("/plain", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "plain")
@@ -273,6 +326,62 @@ func TestBlindSQLiAndSSRF(t *testing.T) {
 	}
 	if !fileSSRF {
 		t.Error("expected CONFIRMED file-scheme SSRF finding")
+	}
+}
+
+func TestV03Detections(t *testing.T) {
+	srv := newServer()
+	defer srv.Close()
+	r := runScript(t, srv, `
+		scan "v03" {
+			detect sqli bool "/vulnbool" param "q"
+			detect ssrf "/ssrf-json" param "url"
+			detect traversal "/download" param "f"
+			detect redirect "/go" param "url"
+			detect access "/admin-portal"
+			detect sqli "/api/echo" json "q"
+		}
+	`)
+	has := func(substr string) bool {
+		for _, f := range r.Findings() {
+			if strings.Contains(f.Msg, substr) {
+				return f.Confidence == "confirmed"
+			}
+		}
+		return false
+	}
+	if !has("boolean-based BLIND SQL injection confirmed") {
+		t.Error("bool SQLi not confirmed on the textbook-vulnerable endpoint (v0.2 silent-fail repro)")
+	}
+	if !has("cloud metadata service is reachable") {
+		t.Error("SSRF JSON-format leak not confirmed")
+	}
+	if !has("path traversal / LFI confirmed") {
+		t.Error("traversal not confirmed")
+	}
+	if !has("OPEN REDIRECT confirmed") {
+		t.Error("open redirect not confirmed")
+	}
+	if !has("reachable WITHOUT any authentication") {
+		t.Error("unauthenticated access not flagged")
+	}
+	if !has("error-based SQL injection") {
+		t.Error("error-based SQLi via JSON body injection not confirmed")
+	}
+}
+
+func TestScopeAllowlist(t *testing.T) {
+	srv := newServer()
+	defer srv.Close()
+	prog, err := parser.Parse("t.frd", "get \"/health\"\n")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	r := New(Options{Timeout: 5 * time.Second, Allow: []string{"example.com"}})
+	r.base = srv.URL
+	err = r.Run(prog)
+	if err == nil || !strings.Contains(err.Error(), "out of scope") {
+		t.Fatalf("expected out-of-scope error, got %v", err)
 	}
 }
 

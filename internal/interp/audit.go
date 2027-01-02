@@ -23,6 +23,13 @@ var headerAudit = []struct{ Name, Why string }{
 }
 
 func (r *Runner) execMisconfig(ctx *Ctx, s *ast.MisconfigStmt, scan string) error {
+	path, err := r.interpString(s.Path, ctx)
+	if err != nil {
+		return fmt.Errorf("misconfig path: %w", err)
+	}
+	st := *s
+	st.Path = path
+	s = &st
 	switch s.Kind {
 	case "headers":
 		if _, err := r.doRequest(ctx, "GET", s.Path, "", nil, nil); err != nil {

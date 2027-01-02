@@ -1,15 +1,20 @@
 package interp
 
-// detect.go — the v0.2 differential detection engine.
+// detect.go — the v0.2/v0.3 differential detection engine.
 //
 // Every detection follows the same 3-phase protocol so that findings are
 // precise (no signature-only guessing) and complete (blind injection is
 // caught through response *differences*, not just error strings):
 //
-//	1. BASELINE — a benign request, fingerprinted (status, length, hash, timing)
+//	1. BASELINE — a benign request, fingerprinted (status, length, hash, timing);
+//	              measured TWICE so dynamic/noisy pages are detected and
+//	              candidate findings are suppressed on them
 //	2. PROBE    — each payload, fingerprinted the same way
 //	3. DIFF     — only meaningful deviations become findings, tagged
 //	              confirmed (unambiguous) or candidate (needs manual check)
+//
+// Payloads can be injected into query parameters, JSON bodies, form bodies,
+// headers and cookies.
 
 import (
 	"crypto/sha256"
@@ -32,16 +37,15 @@ type respFingerprint struct {
 	body   string
 }
 
-func (r *Runner) fingerprint(ctx *Ctx, path string) (respFingerprint, error) {
-	res, err := r.doRequest(ctx, "GET", path, "", nil, nil)
-	if err != nil {
-		return respFingerprint{}, err
-	}
-	if res == nil {
-		return respFingerprint{}, fmt.Errorf("no response")
-	}
-	if res.Err != nil {
-		return respFingerprint{}, res.Err
+// injectPoint describes where a detection payload is placed.
+type injectPoint struct {
+	target string // param | json | form | header | cookie
+	field  string
+}
+
+func resultFingerprint(res *Result) respFingerprint {
+	if res == nil || res.Err != nil {
+		return respFingerprint{}
 	}
 	sum := sha256.Sum256(res.Body)
 	return respFingerprint{
@@ -51,7 +55,43 @@ func (r *Runner) fingerprint(ctx *Ctx, path string) (respFingerprint, error) {
 		hash:   hex.EncodeToString(sum[:8]),
 		millis: float64(res.Dur.Milliseconds()),
 		body:   string(res.Body),
-	}, nil
+	}
+}
+
+// fingerprintAt injects one payload through the injection point and
+// fingerprints the response.
+func (r *Runner) fingerprintAt(ctx *Ctx, path string, ip injectPoint, payload string) (respFingerprint, error) {
+	switch ip.target {
+	case "param":
+		res, err := r.doRequest(ctx, "GET", withParam(path, ip.field, payload), "", nil, nil)
+		return resultFingerprint(res), err
+	case "json", "form":
+		obj := &ast.ObjLit{Pos: ast.Pos{}, Keys: []string{ip.field}, Vals: []ast.Expr{&ast.Str{Pos: ast.Pos{}, Raw: payload}}}
+		res, err := r.doRequest(ctx, "POST", path, ip.target, obj, nil)
+		return resultFingerprint(res), err
+	case "header":
+		res, err := r.doRequest(ctx, "GET", path, "", nil, map[string]string{ip.field: payload})
+		return resultFingerprint(res), err
+	case "cookie":
+		res, err := r.doRequestFull(ctx, "GET", path, "", nil, nil, map[string]string{ip.field: payload}, false)
+		return resultFingerprint(res), err
+	}
+	return respFingerprint{}, fmt.Errorf("unknown injection point %q", ip.target)
+}
+
+// stableBaseline measures the benign response twice; the second return value
+// is false when the page is dynamic/noisy (two identical benign requests
+// already produce different fingerprints).
+func (r *Runner) stableBaseline(ctx *Ctx, path string, ip injectPoint, benign string) (respFingerprint, bool, error) {
+	b1, err := r.fingerprintAt(ctx, path, ip, benign)
+	if err != nil {
+		return b1, false, err
+	}
+	b2, err := r.fingerprintAt(ctx, path, ip, benign)
+	if err != nil {
+		return b1, false, err
+	}
+	return b1, similar(b1, b2), nil
 }
 
 // similar reports whether two fingerprints are indistinguishable.
@@ -79,20 +119,37 @@ func withParam(path, param, payload string) string {
 	return path + sep + url.QueryEscape(param) + "=" + url.QueryEscape(payload)
 }
 
-var reSQLError = regexp.MustCompile(`(?i)(you have an error in your sql|warning: mysql|unclosed quotation mark|quoted string not properly terminated|unterminated string|sqlite[23]?\.?error|psql:|ora-\d{5}|sql syntax error|odbc.*error)`)
+var reSQLError = regexp.MustCompile(`(?i)(you have an error in your sql|warning: mysql|unclosed quotation mark|quoted string not properly terminated|unterminated string|sqlite[23]?\.?error|no such table|unrecognized token|psql:|pg_query|org\.postgresql\.util|postgre(sql)? syntax error|ora-\d{5}|microsoft sql server|incorrect syntax near|conversion failed|odbc.*error)`)
 
 func (r *Runner) execDetect(ctx *Ctx, s *ast.DetectStmt, scan string) error {
+	path, err := r.interpString(s.Path, ctx)
+	if err != nil {
+		return fmt.Errorf("detect path: %w", err)
+	}
+	st := *s
+	st.Path = path
+	s = &st
+	ip := injectPoint{target: s.Target, field: s.Param}
+	if ip.target == "" {
+		ip.target = "param"
+	}
 	switch s.Kind {
 	case "sqli":
-		return r.detectSQLiError(ctx, s, scan)
+		return r.detectSQLiError(ctx, s, scan, ip)
 	case "sqli-time":
-		return r.detectSQLiTime(ctx, s, scan)
+		return r.detectSQLiTime(ctx, s, scan, ip)
 	case "sqli-bool":
-		return r.detectSQLiBool(ctx, s, scan)
+		return r.detectSQLiBool(ctx, s, scan, ip)
 	case "xss":
-		return r.detectXSS(ctx, s, scan)
+		return r.detectXSS(ctx, s, scan, ip)
 	case "ssrf":
-		return r.detectSSRF(ctx, s, scan)
+		return r.detectSSRF(ctx, s, scan, ip)
+	case "traversal":
+		return r.detectTraversal(ctx, s, scan, ip)
+	case "redirect":
+		return r.detectRedirect(ctx, s, scan, ip)
+	case "access":
+		return r.detectAccess(ctx, s, scan)
 	}
 	return fmt.Errorf("detect: unknown kind %q", s.Kind)
 }

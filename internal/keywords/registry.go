@@ -56,7 +56,7 @@ var partB = []Keyword{
 	{"fuzz", "security", "fuzz { ... } with u in users with p in passwords — combinatorial testing"},
 	{"with", "security", "binds a fuzz variable: fuzz { ... } with u in users"},
 	{"probe", "security", "probe paths \"/\" / probe cors \"/api\" — discovery & CORS misconfig"},
-	{"detect", "security", "detect sqli|sqli time|sqli bool|xss|ssrf \"path\" param \"p\" — differential injection detection"},
+	{"detect", "security", "detect sqli|sqli time|sqli bool|xss|ssrf|traversal|redirect|access — differential injection detection (param/json/form/header/cookie)"},
 	{"misconfig", "security", "misconfig headers \"path\" / misconfig tls \"host\" — hardening audit"},
 	{"cors", "security", "CORS check kind used with probe"},
 	{"brute", "security", "alias of fuzz (credential/format brute-forcing)"},

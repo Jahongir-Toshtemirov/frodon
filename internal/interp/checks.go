@@ -39,6 +39,13 @@ func isSensitive(p string) bool {
 }
 
 func (r *Runner) execProbe(ctx *Ctx, s *ast.ProbeStmt, scan string) error {
+	path, err := r.interpString(s.Path, ctx)
+	if err != nil {
+		return fmt.Errorf("probe path: %w", err)
+	}
+	st := *s
+	st.Path = path
+	s = &st
 	switch s.Kind {
 	case "paths":
 		for _, pp := range probePaths {

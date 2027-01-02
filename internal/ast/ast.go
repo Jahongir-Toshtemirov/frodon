@@ -177,12 +177,14 @@ type (
 		Kind string // paths | cors
 		Path string
 	}
-	// DetectStmt runs injection detections (sqli / xss).
+	// DetectStmt runs injection detections (sqli / sqli-time / sqli-bool /
+	// xss / ssrf / traversal / redirect / access).
 	DetectStmt struct {
 		Pos
-		Kind         string // sqli | xss
-		Path         string
-		Param        string
+		Kind  string // sqli | sqli-time | sqli-bool | xss | ssrf | traversal | redirect | access
+		Path  string
+		Param string
+		Target string // param | json | form | header | cookie (injection point)
 	}
 	// MisconfigStmt runs hardening audits (headers / tls).
 	MisconfigStmt struct {

@@ -29,6 +29,7 @@ type Options struct {
 	Base       string
 	Vars       map[string]string
 	ReportPath string
+	Allow      []string // scope allowlist: only these hosts may be requested
 }
 
 // Finding is one recorded result.
