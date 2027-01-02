@@ -40,11 +40,16 @@ $ frodon run quickstart.frd
 
 ## Install
 
-```
-go build -o frodon.exe .        # from this directory
+**One command — works everywhere (Windows, macOS, Linux):**
+
+```console
+go install github.com/Jahongir-Toshtemirov/frodon@latest
 ```
 
-Requires Go 1.22+ to build; the output is a standalone static binary.
+Requires only Go 1.22+ (`winget install GoLang.Go` / `brew install go` / your
+package manager). The `frodon` binary lands in your Go bin folder
+(`%USERPROFILE%\go\bin` on Windows, `~/go/bin` on macOS/Linux) — add that to
+PATH and Frodon is a single static binary you can copy anywhere.
 
 ## Quickstart
 
