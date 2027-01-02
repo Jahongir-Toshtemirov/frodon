@@ -35,7 +35,10 @@ func (r *Runner) detectGraphQL(ctx *Ctx, s *ast.DetectStmt, scan string) error {
 	return nil
 }
 
-var reSensitiveKeys = regexp.MustCompile(`(?i)"(pass(word|_hash)?|pwd|ssn|api_?key|apikey|secret|token|credit_?card|dob|salary|private_?key)"\s*:"`)
+// NOTE: value tolerance — `:\s*"` matches both "key":"v" and pretty-printed
+// "key": "v" (json.dumps et al.). The v0.4 regex required a touching colon,
+// which made obviously-leaking pretty-printed responses invisible.
+var reSensitiveKeys = regexp.MustCompile(`(?i)"(pass(word|_hash)?|pwd|ssn|api_?key|apikey|secret|token|credit_?card|dob|salary|private_?key)"\s*:\s*"`)
 
 // detectExposure — excessive data exposure: the response leaks fields the
 // client should never see (password hashes, API keys, PII).

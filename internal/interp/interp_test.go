@@ -182,7 +182,9 @@ func newServer() *httptest.Server {
 		fmt.Fprint(w, `{"data":{"__schema":{"types":[{"name":"Query"},{"name":"User"}]}}}`)
 	})
 	mux.HandleFunc("/me", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"user":"bob","email":"bob@x.com","password_hash":"$2a$10$...","api_key":"sk-123"}`)
+		// pretty-printed with a space after the colon — the exact format
+		// that slipped past the v0.4 exposure regex
+		fmt.Fprint(w, "{\n  \"user\": \"bob\",\n  \"email\": \"bob@x.com\",\n  \"password_hash\": \"$2a$10$...\",\n  \"api_key\": \"sk-123\"\n}")
 	})
 	mux.HandleFunc("/fixation", func(w http.ResponseWriter, r *http.Request) {
 		for _, c := range r.Cookies() {
