@@ -48,8 +48,9 @@ go install github.com/Jahongir-Toshtemirov/frodon@latest
 
 Requires only Go 1.22+ (`winget install GoLang.Go` / `brew install go` / your
 package manager). The `frodon` binary lands in your Go bin folder
-(`%USERPROFILE%\go\bin` on Windows, `~/go/bin` on macOS/Linux) — add that to
-PATH and Frodon is a single static binary you can copy anywhere.
+(`%USERPROFILE%\go\bin` on Windows, `~/go/bin` on macOS/Linux). It is a
+single static binary — but note it only runs on the OS and CPU type it was
+built for (`GOOS`/`GOARCH`); use `go install` on each platform you need.
 
 ## Quickstart
 
@@ -257,10 +258,14 @@ report "out.sarif"    # SARIF 2.1.0 — plug straight into GitHub Code Scanning
 ```
 frodon run script.frd [--verbose] [--debug] [--silent] [--insecure]
                       [--base URL] [--timeout 30s] [--report out.md]
-                      [--var key=value]...
+                      [--allow host] [--var key=value]...
 frodon keywords          # the whole language, documented
 frodon version
 ```
+
+`--allow` (repeatable, `*.sub` wildcards accepted) is the scope allowlist:
+any request to a host not on the list hard-fails the run, so a scan can
+never wander off-target.
 
 Exit code is `0` when no FAIL-level findings were recorded, `1` otherwise —
 so Frodon plugs straight into CI.
@@ -281,7 +286,9 @@ so Frodon plugs straight into CI.
                           └─────┬────────────┘
                                 ▼
                        net/http engine ──▶ findings → CLI summary
-                                          └──▶ markdown report
+                                          ├──▶ markdown report
+                                          ├──▶ JSON report
+                                          └──▶ SARIF report (GitHub Code Scanning)
 ```
 
 1. **Lexer** — tokenizes `.frd` source; words matched against the 100-keyword
@@ -301,7 +308,7 @@ so Frodon plugs straight into CI.
    (`rate`), pacing (`delay`), backoff retries (`retries`), proxy support,
    redirect caps, TLS control.
 5. **Findings** — `pass / info / warn / fail` levels, printed as a summary,
-   optionally written as a markdown report.
+   optionally written as markdown, JSON or SARIF.
 
 ## Project layout
 
@@ -312,7 +319,8 @@ internal/lexer/             tokenizer
 internal/parser/            recursive-descent parser (dispatch, stmts, expr)
 internal/ast/               syntax tree
 internal/interp/            runtime: runner, eval, http engine, checks, audit
-examples/                   quickstart, api_check, security_audit, login_fuzz
+examples/                   quickstart, api_check, security_audit,
+                            login_fuzz, dvwa benchmark
 ```
 
 ## Testing

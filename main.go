@@ -37,7 +37,7 @@ run flags:
                      (repeatable, * wildcards on subdomains accepted)
   --var <k>=<v>      preset a variable (repeatable)
 
-learn the language:  https://github.com/uzmmai/frodon
+learn the language:  https://github.com/Jahongir-Toshtemirov/frodon
 `
 
 func main() {
