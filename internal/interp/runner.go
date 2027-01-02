@@ -3,10 +3,13 @@ package interp
 // runner.go — the Frodon runtime core types.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +33,9 @@ type Options struct {
 	Vars       map[string]string
 	ReportPath string
 	Allow      []string // scope allowlist: only these hosts may be requested
+	Baseline   map[string]bool // finding hashes known from a previous run (diff mode)
+	CreateBaseline bool    // record all findings as the new baseline instead of reporting
+	BaselinePath string
 }
 
 // Finding is one recorded result.
@@ -39,6 +45,16 @@ type Finding struct {
 	Confidence string `json:"confidence"`           // confirmed | candidate
 	Scan       string `json:"scan"`                 // owning scan name
 	Msg        string `json:"message"`              // human-readable description
+	Kind       string `json:"kind,omitempty"`       // detector kind (sqli, ssrf, jwt, ...)
+	OWASP      string `json:"owasp,omitempty"`      // OWASP Top 10 2021 category
+	CWE        string `json:"cwe,omitempty"`        // CWE identifier
+	CVSS       string `json:"cvss,omitempty"`       // CVSS-style base score
+}
+
+// Hash is a stable identity of a finding, used by baseline/diff mode.
+func (f Finding) Hash() string {
+	sum := sha256.Sum256([]byte(f.Scan + "\x00" + f.Msg))
+	return hex.EncodeToString(sum[:12])
 }
 
 // Runner executes a parsed program.
@@ -72,9 +88,10 @@ type Runner struct {
 	findings   []Finding
 	counts     map[string]int
 	mu         sync.Mutex
-	includes   map[string]*ast.Program
-	depth      int
-	reportPath string
+	includes    map[string]*ast.Program
+	depth       int
+	reportPath  string
+	baselineHashes map[string]bool
 }
 
 // Ctx carries the scope chain through execution.
@@ -174,10 +191,79 @@ func (r *Runner) vlogf(format string, a ...any) {
 func (r *Runner) record(f Finding) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// vulnerability classification: findings without explicit metadata get
+	// OWASP/CWE/CVSS resolved from their message prefix (detect sqli:,
+	// cors:, misconfig:, probe:, ...) via the vuln registry.
+	if f.Kind == "" {
+		f.Kind = classifyKind(f.Msg)
+	}
+	if f.Kind != "" && f.OWASP == "" {
+		m := vulnFor(f.Kind)
+		f.OWASP = m.OWASP
+		f.CWE = m.CWE
+		f.CVSS = m.CVSS
+		if f.Severity == "" {
+			f.Severity = m.Sev
+		}
+	}
+	// baseline/diff mode: findings already present in the baseline are
+	// counted as "known"; in baseline-creation mode everything is absorbed
+	// into the baseline instead of being reported.
+	if len(r.Opts.Baseline) > 0 {
+		if r.Opts.Baseline[f.Hash()] {
+			r.counts["known"]++
+			return
+		}
+	}
+	if r.Opts.CreateBaseline {
+		if r.baselineHashes == nil {
+			r.baselineHashes = map[string]bool{}
+		}
+		r.baselineHashes[f.Hash()] = true
+		r.counts["known"]++
+		return
+	}
 	r.counts[f.Level]++
 	if f.Level != "pass" {
 		r.findings = append(r.findings, f)
 	}
+}
+
+// classifyKind infers the detector kind from a finding message prefix.
+func classifyKind(msg string) string {
+	kinds := []string{"sqli time", "sqli bool", "sqli", "xss", "ssrf", "traversal",
+		"redirect", "access", "jwt", "nosqli", "cmdi", "ssti", "xxe", "hostheader",
+		"idor", "race", "csrf", "mass", "graphql", "exposure", "session"}
+	for _, k := range kinds {
+		if strings.HasPrefix(msg, "detect "+k+":") {
+			return k
+		}
+	}
+	switch {
+	case strings.HasPrefix(msg, "cors:"):
+		return "cors"
+	case strings.HasPrefix(msg, "misconfig tls"):
+		return "tls"
+	case strings.HasPrefix(msg, "misconfig"):
+		if strings.Contains(msg, "Set-Cookie") {
+			return "cookies"
+		}
+		return "headers"
+	case strings.HasPrefix(msg, "probe:"):
+		return "paths"
+	}
+	return ""
+}
+
+// BaselineHashes returns the hashes absorbed while creating a baseline.
+func (r *Runner) BaselineHashes() map[string]bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]bool{}
+	for k := range r.baselineHashes {
+		out[k] = true
+	}
+	return out
 }
 
 // Run executes a program.

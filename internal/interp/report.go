@@ -55,10 +55,11 @@ func (r *Runner) writeMarkdown(path string) error {
 	out += fmt.Sprintf("- Warnings: **%d**\n", c["warn"])
 	out += fmt.Sprintf("- Failures: **%d**\n", c["fail"])
 	if len(f) > 0 {
-		out += "\n| Level | Severity | Confidence | Scan | Finding |\n|---|---|---|---|---|\n"
+		out += "\n| Level | Severity | CVSS | Confidence | OWASP | CWE | Scan | Finding |\n|---|---|---|---|---|---|---|---|\n"
 		for _, fi := range f {
 			msg := strings.ReplaceAll(fi.Msg, "|", "\\|")
-			out += fmt.Sprintf("| %s | %s | %s | %s | %s |\n", fi.Level, severityOf(fi), confidenceOf(fi), fi.Scan, msg)
+			out += fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s | %s |\n",
+				fi.Level, severityOf(fi), fi.CVSS, confidenceOf(fi), fi.OWASP, fi.CWE, fi.Scan, msg)
 		}
 	}
 	return os.WriteFile(path, []byte(out), 0o600)
@@ -119,6 +120,9 @@ func (r *Runner) writeSARIF(path string) error {
 				"scan":       fi.Scan,
 				"severity":   severityOf(fi),
 				"confidence": confidenceOf(fi),
+				"owasp":      fi.OWASP,
+				"cwe":        fi.CWE,
+				"cvss":       fi.CVSS,
 			},
 		})
 	}

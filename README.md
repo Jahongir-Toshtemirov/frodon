@@ -253,6 +253,33 @@ report "out.sarif"    # SARIF 2.1.0 — plug straight into GitHub Code Scanning
 
 …or `frodon run x.frd --report out.sarif`.
 
+**v0.4 — auth/session, API and business-logic detectors:**
+
+- **`detect cmdi`** — OS command injection: time-based (`; sleep 5` variants) plus an echo canary
+- **`detect xxe "/api" xml`** — XXE via a dedicated XML body injection point (`file:///etc/passwd`, cloud metadata)
+- **`detect ssti`** — template injection across Jinja2/Freemarker/ERB-style engines, confirmed only when the expression is *evaluated* (49 appears), never when merely echoed
+- **`detect nosqli`** — Mongo operator injection (`{"$ne": ""}`, `[$ne]=` bracket syntax) with truthy/falsy/control boolean logic
+- **`detect hostheader`** — Host / X-Forwarded-Host injection with canary reflection (cache-key poisoning)
+- **`detect jwt`** — first-class JWT analysis: alg:none bypass, weak signing secret (offline HMAC verification against a candidate list), expiry-not-enforced (forges an expired token once the secret is found)
+- **`detect idor`** — first-class IDOR: sequential-id probing, distinct-object detection, two-account confirmation guidance
+- **`detect race "/pay" json { code: "X" }`** — business-logic race conditions: fires the script's own request body 16 times CONCURRENTLY and counts successes
+- **`detect csrf "/transfer" json { ... }`** — sends the real state-changing request without a CSRF token
+- **`detect mass "/api/profile" json { role: "admin" }`** — mass assignment with the script's own field payload
+- **`detect graphql`** — introspection enabled + query batching abuse
+- **`detect exposure`** — excessive data exposure (password hashes, API keys, PII fields in responses)
+- **`detect session "/login" cookie "sid"`** — session fixation (attacker-supplied session id acceptance)
+- **`misconfig cookies "/x"`** — auth-cookie flag audit: missing Secure/HttpOnly/SameSite on auth cookies are FAIL, not warn
+
+**Reporting — the trust layer:**
+
+- Every finding is classified with the **OWASP Top 10 2021** category, a **CWE ID** and a **CVSS-style base score** — in the CLI summary, markdown, JSON and SARIF
+- **Baseline/diff mode for CI gates:**
+  ```console
+  frodon run audit.frd --create-baseline baseline.json   # absorb current findings
+  frodon run audit.frd --baseline baseline.json          # only NEW findings are reported
+  ```
+  Old findings are counted as `KNOWN` and suppressed — a pipeline only fails when something *new* appears.
+
 ## CLI
 
 ```

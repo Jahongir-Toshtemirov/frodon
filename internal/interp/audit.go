@@ -55,10 +55,57 @@ func (r *Runner) execMisconfig(ctx *Ctx, s *ast.MisconfigStmt, scan string) erro
 			}
 		}
 		return nil
+	case "cookies":
+		if _, err := r.doRequest(ctx, "GET", s.Path, "", nil, nil); err != nil {
+			return err
+		}
+		m, _ := ctx.lookup("__headers")
+		hm, _ := m.(map[string]string)
+		authNames := []string{"session", "sess", "sid", "jsessionid", "phpsessid", "asp.net_sessionid", "auth", "token", "jwt", "connect.sid", "laravel_session", "csrftoken"}
+		lc := strings.ToLower(hm["Set-Cookie"])
+		if lc == "" {
+			return nil
+		}
+		name := lc
+		if eq := strings.Index(lc, "="); eq > 0 {
+			name = lc[:eq]
+		}
+		isAuth := false
+		for _, a := range authNames {
+			if strings.Contains(name, a) {
+				isAuth = true
+			}
+		}
+		// auth cookies deserve their own first-class audit: every missing
+		// flag on an auth cookie is a fail, not a warn
+		lvl, sev := "warn", "low"
+		if isAuth {
+			lvl, sev = "fail", "high"
+		}
+		if !strings.Contains(lc, "secure") {
+			r.record(Finding{Level: lvl, Severity: sev, Confidence: "confirmed", Scan: scan, Kind: "cookies",
+				Msg: fmt.Sprintf("misconfig: cookie %q without the Secure flag (%s) — transmitted over plain HTTP", name, cookieClass(isAuth))})
+		}
+		if !strings.Contains(lc, "httponly") {
+			r.record(Finding{Level: lvl, Severity: sev, Confidence: "confirmed", Scan: scan, Kind: "cookies",
+				Msg: fmt.Sprintf("misconfig: cookie %q without HttpOnly (%s) — readable by injected scripts", name, cookieClass(isAuth))})
+		}
+		if !strings.Contains(lc, "samesite") {
+			r.record(Finding{Level: lvl, Severity: sev, Confidence: "confirmed", Scan: scan, Kind: "cookies",
+				Msg: fmt.Sprintf("misconfig: cookie %q without SameSite (%s) — CSRF-vulnerable by default", name, cookieClass(isAuth))})
+		}
+		return nil
 	case "tls":
 		return r.auditTLS(s, scan)
 	}
 	return fmt.Errorf("misconfig: unknown kind %q", s.Kind)
+}
+
+func cookieClass(auth bool) string {
+	if auth {
+		return "AUTH cookie"
+	}
+	return "non-auth cookie"
 }
 
 func (r *Runner) auditTLS(s *ast.MisconfigStmt, scan string) error {

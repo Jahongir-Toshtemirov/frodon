@@ -69,6 +69,15 @@ func (r *Runner) fingerprintAt(ctx *Ctx, path string, ip injectPoint, payload st
 		obj := &ast.ObjLit{Pos: ast.Pos{}, Keys: []string{ip.field}, Vals: []ast.Expr{&ast.Str{Pos: ast.Pos{}, Raw: payload}}}
 		res, err := r.doRequest(ctx, "POST", path, ip.target, obj, nil)
 		return resultFingerprint(res), err
+	case "jsonraw":
+		// payload IS the full JSON body (used by nosqli operator injection,
+		// where the value itself must be an object like {"$ne": ""})
+		res, err := r.doRequest(ctx, "POST", path, "rawjson", &ast.Str{Pos: ast.Pos{}, Raw: payload}, nil)
+		return resultFingerprint(res), err
+	case "xml":
+		// payload IS the full XML body (used by xxe)
+		res, err := r.doRequest(ctx, "POST", path, "xml", &ast.Str{Pos: ast.Pos{}, Raw: payload}, nil)
+		return resultFingerprint(res), err
 	case "header":
 		res, err := r.doRequest(ctx, "GET", path, "", nil, map[string]string{ip.field: payload})
 		return resultFingerprint(res), err
@@ -188,6 +197,16 @@ func (r *Runner) execDetect(ctx *Ctx, s *ast.DetectStmt, scan string) error {
 		return r.detectSQLiTime(ctx, s, scan, ip)
 	case "sqli-bool":
 		return r.detectSQLiBool(ctx, s, scan, ip)
+	case "nosqli":
+		return r.detectNoSQLi(ctx, s, scan, ip)
+	case "cmdi":
+		return r.detectCmdi(ctx, s, scan, ip)
+	case "xxe":
+		return r.detectXXE(ctx, s, scan, ip)
+	case "ssti":
+		return r.detectSSTI(ctx, s, scan, ip)
+	case "hostheader":
+		return r.detectHostHeader(ctx, s, scan)
 	case "xss":
 		return r.detectXSS(ctx, s, scan, ip)
 	case "ssrf":
@@ -198,6 +217,22 @@ func (r *Runner) execDetect(ctx *Ctx, s *ast.DetectStmt, scan string) error {
 		return r.detectRedirect(ctx, s, scan, ip)
 	case "access":
 		return r.detectAccess(ctx, s, scan)
+	case "jwt":
+		return r.detectJWT(ctx, s, scan)
+	case "session":
+		return r.detectSession(ctx, s, scan)
+	case "idor":
+		return r.detectIDOR(ctx, s, scan, ip)
+	case "race":
+		return r.detectRace(ctx, s, scan)
+	case "csrf":
+		return r.detectCSRF(ctx, s, scan)
+	case "mass":
+		return r.detectMass(ctx, s, scan)
+	case "graphql":
+		return r.detectGraphQL(ctx, s, scan)
+	case "exposure":
+		return r.detectExposure(ctx, s, scan)
 	}
 	return fmt.Errorf("detect: unknown kind %q", s.Kind)
 }

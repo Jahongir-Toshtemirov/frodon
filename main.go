@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +15,59 @@ import (
 	"github.com/Jahongir-Toshtemirov/frodon/internal/parser"
 )
 
-const version = "0.3.1"
+// loadBaseline reads a baseline file: either {"baseline":[hashes]} written
+// by --create-baseline, or a full findings report (.json).
+func loadBaseline(path string) map[string]bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var bf struct {
+		Baseline []string `json:"baseline"`
+	}
+	if json.Unmarshal(data, &bf) == nil && bf.Baseline != nil {
+		m := map[string]bool{}
+		for _, h := range bf.Baseline {
+			m[h] = true
+		}
+		return m
+	}
+	var rep struct {
+		Findings []interp.Finding `json:"findings"`
+	}
+	if json.Unmarshal(data, &rep) == nil {
+		m := map[string]bool{}
+		for _, f := range rep.Findings {
+			m[f.Hash()] = true
+		}
+		return m
+	}
+	return nil
+}
+
+func saveBaseline(path string, hashes map[string]bool) {
+	list := []string{}
+	for h := range hashes {
+		list = append(list, h)
+	}
+	sortStrings(list)
+	b, _ := json.MarshalIndent(struct {
+		Baseline []string `json:"baseline"`
+	}{list}, "", "  ")
+	os.WriteFile(path, b, 0o600)
+}
+
+func sortStrings(s []string) {
+	for i := 0; i < len(s); i++ {
+		for j := i + 1; j < len(s); j++ {
+			if s[j] < s[i] {
+				s[i], s[j] = s[j], s[i]
+			}
+		}
+	}
+}
+
+const version = "0.4.0"
 
 const usageText = `Frodon v%[1]s — intent-first security & API testing language (.frd)
 
@@ -35,6 +88,11 @@ run flags:
   --report <file>    write a report (supports .md, .json and .sarif)
   --allow <host>     scope allowlist: only request these hosts
                      (repeatable, * wildcards on subdomains accepted)
+  --baseline <file>  diff mode: only NEW findings since the baseline file
+                     are reported (perfect as a CI gate)
+  --create-baseline <file>
+                     run normally but absorb all findings into a new
+                     baseline file instead of reporting them
   --var <k>=<v>      preset a variable (repeatable)
 
 learn the language:  https://github.com/Jahongir-Toshtemirov/frodon
@@ -106,7 +164,7 @@ func runCmd(args []string) int {
 		case "--insecure":
 			opts.Insecure = true
 			continue
-		case "--base", "--timeout", "--report", "--var", "--allow":
+		case "--base", "--timeout", "--report", "--var", "--allow", "--baseline", "--create-baseline":
 			if i+1 >= len(args) {
 				fmt.Fprintf(os.Stderr, "frodon: %s needs a value\n", a)
 				return 2
@@ -131,6 +189,9 @@ func runCmd(args []string) int {
 						opts.Allow = append(opts.Allow, h)
 					}
 				}
+			case "--baseline", "--create-baseline":
+				opts.BaselinePath = val
+				opts.CreateBaseline = a == "--create-baseline"
 			case "--var":
 				k, v, ok := strings.Cut(val, "=")
 				if !ok {
@@ -168,6 +229,9 @@ func runCmd(args []string) int {
 	}
 
 	opts.Vars = preset
+	if opts.BaselinePath != "" && !opts.CreateBaseline {
+		opts.Baseline = loadBaseline(opts.BaselinePath)
+	}
 	r := interp.New(opts)
 	abs, _ := filepath.Abs(script)
 	r.Dir = filepath.Dir(abs)
@@ -178,8 +242,21 @@ func runCmd(args []string) int {
 	c := r.Counts()
 	if !opts.Silent {
 		fmt.Println("\n────────────── frodon ──────────────")
-		fmt.Printf("  PASS %d   INFO %d   WARN %d   FAIL %d\n", c["pass"], c["info"], c["warn"], c["fail"])
+		fmt.Printf("  PASS %d   INFO %d   WARN %d   FAIL %d", c["pass"], c["info"], c["warn"], c["fail"])
+		if c["known"] > 0 {
+			fmt.Printf("   (KNOWN %d suppressed by baseline)", c["known"])
+		}
+		fmt.Println()
+		if opts.CreateBaseline {
+			fmt.Println("  BASELINE CREATED — all findings absorbed; next run with --baseline diff will show only new ones")
+		}
 		fmt.Println("────────────────────────────────────")
+	}
+	if opts.CreateBaseline && opts.BaselinePath != "" {
+		saveBaseline(opts.BaselinePath, r.BaselineHashes())
+		if !opts.Silent {
+			fmt.Printf("  baseline: %s\n", opts.BaselinePath)
+		}
 	}
 	report := opts.ReportPath
 	if report == "" {

@@ -177,14 +177,17 @@ type (
 		Kind string // paths | cors
 		Path string
 	}
-	// DetectStmt runs injection detections (sqli / sqli-time / sqli-bool /
-	// xss / ssrf / traversal / redirect / access).
+	// DetectStmt runs security detections. Kind selects the technique;
+	// Target selects the injection point; Body optionally carries a JSON
+	// object literal (race/csrf/mass); Token carries a JWT string (jwt).
 	DetectStmt struct {
 		Pos
-		Kind  string // sqli | sqli-time | sqli-bool | xss | ssrf | traversal | redirect | access
-		Path  string
-		Param string
-		Target string // param | json | form | header | cookie (injection point)
+		Kind   string // sqli sqli-time sqli-bool nosqli cmdi xxe ssti xss ssrf traversal redirect access jwt idor race csrf mass graphql exposure
+		Path   string
+		Param  string
+		Target string  // param | json | form | header | cookie | xml (injection point)
+		Body   *ObjLit // JSON object literal for race/csrf/mass
+		Token  string  // JWT string for jwt detection
 	}
 	// MisconfigStmt runs hardening audits (headers / tls).
 	MisconfigStmt struct {

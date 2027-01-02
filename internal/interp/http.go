@@ -84,6 +84,8 @@ func (r *Runner) doRequestFull(ctx *Ctx, method, path, kind string, bodyExpr ast
 				return nil, err
 			}
 			body = string(b)
+		case "xml", "rawjson":
+			body = asString(v)
 		case "form":
 			obj, ok := v.(map[string]any)
 			if !ok {
@@ -125,6 +127,10 @@ func (r *Runner) doRequestFull(ctx *Ctx, method, path, kind string, bodyExpr ast
 			req.Header.Set("Content-Type", "application/json")
 		case "form":
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		case "xml":
+			req.Header.Set("Content-Type", "application/xml")
+		case "rawjson":
+			req.Header.Set("Content-Type", "application/json")
 		}
 		for k, v := range r.defHeaders {
 			if strings.EqualFold(k, "Content-Type") && kind != "" {
@@ -133,6 +139,10 @@ func (r *Runner) doRequestFull(ctx *Ctx, method, path, kind string, bodyExpr ast
 			req.Header.Set(k, v)
 		}
 		for k, v := range extraHeaders {
+			if strings.EqualFold(k, "Host") {
+				req.Host = v // Host header injection support
+				continue
+			}
 			req.Header.Set(k, v)
 		}
 		switch r.authKind {

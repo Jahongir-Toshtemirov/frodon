@@ -204,15 +204,49 @@ func (p *Parser) parseDetect() ast.Stmt {
 			k = "sqli-" + mod
 		}
 		return &ast.DetectStmt{Pos: p.posOf(t), Kind: k, Path: path.Text, Param: field, Target: ipTarget}
+	case "nosqli", "cmdi", "ssti", "idor":
+		path := p.expectStr("detect path")
+		readIP()
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: kind.Text, Path: path.Text, Param: field, Target: ipTarget}
+	case "xxe":
+		path := p.expectStr("detect path")
+		// `detect xxe "/api/xml" xml` — XML body injection point, no field
+		if tk := p.cur(); (tk.Kind == lexer.KW || tk.Kind == lexer.IDENT) && tk.Text == "xml" {
+			p.next()
+			ipTarget = "xml"
+			field = ""
+		}
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: "xxe", Path: path.Text, Param: field, Target: ipTarget}
 	case "xss", "ssrf", "traversal", "redirect":
 		path := p.expectStr("detect path")
 		readIP()
 		return &ast.DetectStmt{Pos: p.posOf(t), Kind: kind.Text, Path: path.Text, Param: field, Target: ipTarget}
+	case "hostheader", "graphql", "exposure":
+		path := p.expectStr("detect path")
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: kind.Text, Path: path.Text, Target: "param"}
+	case "jwt":
+		path := p.expectStr("detect path")
+		p.expectKw("token")
+		tok := p.expectStr("JWT token (may be a {{var}})")
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: "jwt", Path: path.Text, Token: tok.Text, Target: "param"}
+	case "session":
+		path := p.expectStr("detect path")
+		p.expectKw("cookie")
+		name := p.expectStr("session cookie name")
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: "session", Path: path.Text, Param: name.Text, Target: "cookie"}
+	case "race", "csrf", "mass":
+		path := p.expectStr("detect path")
+		p.expectKw("json")
+		body, isObj := p.parseObjLit().(*ast.ObjLit)
+		if !isObj {
+			p.fail(p.cur(), "race/csrf/mass need a JSON object literal body: json { k: v }")
+		}
+		return &ast.DetectStmt{Pos: p.posOf(t), Kind: kind.Text, Path: path.Text, Body: body, Target: "param"}
 	case "access":
 		path := p.expectStr("path to check for unauthenticated access")
 		return &ast.DetectStmt{Pos: p.posOf(t), Kind: "access", Path: path.Text, Target: "param"}
 	}
-	p.fail(kind, "detect kind must be sqli, sqli time, sqli bool, xss, ssrf, traversal, redirect or access")
+	p.fail(kind, "detect kind must be sqli, sqli time, sqli bool, nosqli, cmdi, xxe, ssti, xss, ssrf, traversal, redirect, hostheader, jwt, idor, race, csrf, mass, graphql, exposure, session or access")
 	return nil
 }
 
@@ -223,11 +257,14 @@ func (p *Parser) parseMisconfig() ast.Stmt {
 	case "headers":
 		path := p.expectStr("path to audit")
 		return &ast.MisconfigStmt{Pos: p.posOf(t), Kind: "headers", Path: path.Text}
+	case "cookies":
+		path := p.expectStr("path to audit for auth cookie flags")
+		return &ast.MisconfigStmt{Pos: p.posOf(t), Kind: "cookies", Path: path.Text}
 	case "tls":
 		host := p.expectStr("TLS host (https://host[:port])")
 		return &ast.MisconfigStmt{Pos: p.posOf(t), Kind: "tls", Path: host.Text}
 	}
-	p.fail(kind, "misconfig kind must be `headers` or `tls`")
+	p.fail(kind, "misconfig kind must be `headers`, `cookies` or `tls`")
 	return nil
 }
 
